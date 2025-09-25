@@ -1,0 +1,85 @@
+{
+  "name": "fluxion",
+  "version": "1.0.0",
+  "description": "A sleek, modern IDE with agentic workflows and file-aware chat",
+  "main": "src/main/main.js",
+  "homepage": "./",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:react\" \"npm run dev:electron\"",
+    "dev:react": "react-scripts start",
+    "dev:electron": "wait-on http://localhost:3000 && electron .",
+    "build": "npm run build:react && npm run build:electron",
+    "build:react": "react-scripts build",
+    "build:electron": "set ELECTRON_BUILDER_CACHE=C:\\Temp\\ebcache&& electron-builder",
+    "dist": "npm run build && set ELECTRON_BUILDER_CACHE=C:\\Temp\\ebcache&& electron-builder --publish=never",
+    "start": "electron .",
+    "test": "react-scripts test",
+    "eject": "react-scripts eject"
+  },
+  "keywords": [
+    "ide",
+    "editor",
+    "ai",
+    "agent",
+    "electron",
+    "react"
+  ],
+  "author": "Fluxion Team",
+  "license": "MIT",
+  "dependencies": {
+    "@monaco-editor/react": "^4.6.0",
+    "axios": "^1.6.0",
+    "boxicons": "^2.1.4",
+    "electron-store": "^8.1.0",
+    "express": "^4.18.2",
+    "langchain": "^0.0.200",
+    "monaco-editor": "^0.44.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-scripts": "5.0.1",
+    "uuid": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "concurrently": "^8.2.2",
+    "electron": "^27.0.0",
+    "electron-builder": "^24.6.4",
+    "wait-on": "^7.2.0"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "build": {
+    "appId": "com.fluxion.ide",
+    "productName": "Fluxion",
+    "directories": {
+      "output": "C:/Users/aarav/FluxionReleases"
+    },
+    "files": [
+      "build/**/*",
+      "src/main/**/*",
+      "node_modules/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  }
+}

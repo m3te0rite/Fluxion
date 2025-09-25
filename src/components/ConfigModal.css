@@ -1,0 +1,221 @@
+.config-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 20px;
+}
+
+.config-modal {
+  background: #252526;
+  border: 1px solid #464647;
+  border-radius: 8px;
+  width: 100%;
+  max-width: 600px;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+}
+
+.config-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid #464647;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #2d2d30;
+  border-radius: 8px 8px 0 0;
+}
+
+.config-header h2 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #d4d4d4;
+  margin: 0;
+}
+
+.close-button {
+  background: none;
+  border: none;
+  color: #8c8c8c;
+  cursor: pointer;
+  font-size: 24px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.close-button:hover {
+  background: #464647;
+  color: #d4d4d4;
+}
+
+.config-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.config-section {
+  margin-bottom: 24px;
+}
+
+.config-section h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #d4d4d4;
+  margin: 0 0 8px 0;
+}
+
+.config-description {
+  font-size: 14px;
+  color: #8c8c8c;
+  margin-bottom: 16px;
+  line-height: 1.5;
+}
+
+.form-group {
+  margin-bottom: 16px;
+}
+
+.form-group label {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: #d4d4d4;
+  margin-bottom: 6px;
+}
+
+.form-group input,
+.form-group select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #464647;
+  border-radius: 6px;
+  background: #3c3c3c;
+  color: #d4d4d4;
+  font-size: 14px;
+  transition: border-color 0.2s ease;
+}
+
+.form-group input:focus,
+.form-group select:focus {
+  outline: none;
+  border-color: #007acc;
+}
+
+.form-help {
+  display: block;
+  font-size: 12px;
+  color: #8c8c8c;
+  margin-top: 4px;
+}
+
+.form-help a {
+  color: #007acc;
+  text-decoration: none;
+}
+
+.form-help a:hover {
+  text-decoration: underline;
+}
+
+.validation-result {
+  padding: 12px;
+  border-radius: 6px;
+  margin: 12px 0;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.validation-result.success {
+  background: rgba(76, 201, 176, 0.1);
+  border: 1px solid rgba(76, 201, 176, 0.3);
+  color: #4ec9b0;
+}
+
+.validation-result.error {
+  background: rgba(244, 71, 71, 0.1);
+  border: 1px solid rgba(244, 71, 71, 0.3);
+  color: #f44747;
+}
+
+.form-actions {
+  margin-top: 16px;
+}
+
+.usage-info {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.usage-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  background: #2d2d30;
+  border-radius: 6px;
+  border: 1px solid #464647;
+}
+
+.usage-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.usage-item strong {
+  display: block;
+  font-size: 14px;
+  color: #d4d4d4;
+  margin-bottom: 4px;
+}
+
+.usage-item p {
+  font-size: 13px;
+  color: #8c8c8c;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.config-footer {
+  padding: 16px 20px;
+  border-top: 1px solid #464647;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  background: #2d2d30;
+  border-radius: 0 0 8px 8px;
+}
+
+/* Scrollbar styling */
+.config-content::-webkit-scrollbar {
+  width: 6px;
+}
+
+.config-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.config-content::-webkit-scrollbar-thumb {
+  background: #464647;
+  border-radius: 3px;
+}
+
+.config-content::-webkit-scrollbar-thumb:hover {
+  background: #5a5a5c;
+}

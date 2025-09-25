@@ -1,0 +1,239 @@
+.git-status {
+  background: #252526;
+  border-top: 1px solid #464647;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.git-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.git-header:hover {
+  background: #2a2d2e;
+}
+
+.git-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #d4d4d4;
+  font-size: 12px;
+}
+
+.git-info i {
+  color: #f7931e;
+  font-size: 14px;
+}
+
+.branch-name {
+  font-weight: 500;
+}
+
+.changes-count {
+  background: #007acc;
+  color: white;
+  border-radius: 10px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  min-width: 16px;
+  text-align: center;
+}
+
+.git-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.expand-toggle {
+  background: none;
+  border: none;
+  color: #8c8c8c;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 2px;
+  font-size: 12px;
+  transition: all 0.2s ease;
+}
+
+.expand-toggle:hover {
+  color: #d4d4d4;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.git-content {
+  border-top: 1px solid #464647;
+  background: #1e1e1e;
+}
+
+.git-toolbar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #464647;
+  flex-wrap: wrap;
+}
+
+.git-toolbar .btn {
+  font-size: 10px;
+  padding: 4px 8px;
+}
+
+.changes-list {
+  padding: 8px 12px;
+}
+
+.changes-list h4 {
+  color: #d4d4d4;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 8px 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #464647;
+}
+
+.change-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  border-radius: 3px;
+  transition: background-color 0.2s ease;
+}
+
+.change-item:hover {
+  background: #2a2d2e;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.change-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.change-icon {
+  font-size: 12px;
+  width: 12px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.change-file {
+  color: #d4d4d4;
+  font-size: 11px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.change-status {
+  color: #8c8c8c;
+  font-size: 10px;
+  text-transform: uppercase;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.change-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.change-item:hover .change-actions {
+  opacity: 1;
+}
+
+.no-changes {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  color: #8c8c8c;
+  text-align: center;
+}
+
+.no-changes i {
+  font-size: 24px;
+  color: #4caf50;
+  margin-bottom: 8px;
+}
+
+.no-changes p {
+  font-size: 11px;
+  margin: 0;
+}
+
+.git-status.error .git-header {
+  color: #f44747;
+}
+
+.git-status.error i {
+  color: #f44747;
+}
+
+/* Button styles specific to git status */
+.btn-xs {
+  padding: 2px 4px;
+  font-size: 10px;
+  border-radius: 2px;
+}
+
+.btn-xs i {
+  font-size: 10px;
+}
+
+/* Status-specific colors */
+.change-item[data-status="added"] .change-icon {
+  color: #4caf50;
+}
+
+.change-item[data-status="modified"] .change-icon {
+  color: #ff9800;
+}
+
+.change-item[data-status="deleted"] .change-icon {
+  color: #f44747;
+}
+
+.change-item[data-status="renamed"] .change-icon {
+  color: #2196f3;
+}
+
+.change-item[data-status="untracked"] .change-icon {
+  color: #9c27b0;
+}
+
+/* Responsive design */
+@media (max-width: 768px) {
+  .git-toolbar {
+    flex-direction: column;
+    gap: 4px;
+  }
+  
+  .git-toolbar .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  
+  .change-info {
+    gap: 6px;
+  }
+  
+  .change-file {
+    font-size: 10px;
+  }
+}
