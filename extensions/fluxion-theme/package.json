@@ -1,0 +1,22 @@
+{
+  "name": "fluxion-theme",
+  "displayName": "Fluxion Dark Blue Theme",
+  "description": "Modern dark blue theme for Fluxion IDEA",
+  "version": "1.0.0",
+  "publisher": "fluxion",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "contributes": {
+    "themes": [
+      {
+        "label": "Fluxion Dark Blue",
+        "uiTheme": "vs-dark",
+        "path": "./themes/fluxion-dark-blue.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,400 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Event, Emitter } from '../../../../base/common/event.js';
+import { URI } from '../../../../base/common/uri.js';
+import { IFileService } from '../../../../platform/files/common/files.js';
+import { ITextModelService } from '../../../../editor/common/services/resolverService.js';
+import { IEditorService } from '../../../services/editor/common/editorService.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { ITextModel } from '../../../../editor/common/model.js';
+import { Range } from '../../../../editor/common/core/range.js';
+import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+
+export interface IFluxionAgentTool {
+	name: string;
+	description: string;
+	parameters: any;
+	execute: (params: any) => Promise<any>;
+}
+
+export interface IFluxionAgentContext {
+	workspaceRoot: URI | null;
+	openFiles: URI[];
+	activeFile: URI | null;
+	selection: { uri: URI; range: Range } | null;
+}
+
+export interface IFluxionAgentAction {
+	type: 'read_file' | 'write_file' | 'edit_file' | 'create_file' | 'delete_file' | 'list_files' | 'search_files' | 'execute_command';
+	params: any;
+	result?: any;
+	error?: string;
+}
+
+export const IFluxionAgentService = createDecorator<IFluxionAgentService>('fluxionAgentService');
+
+export interface IFluxionAgentService {
+	readonly _serviceBrand: undefined;
+	
+	readonly onDidExecuteAction: Event<IFluxionAgentAction>;
+	
+	getContext(): Promise<IFluxionAgentContext>;
+	executeAction(action: IFluxionAgentAction): Promise<any>;
+	getAvailableTools(): IFluxionAgentTool[];
+	requestPermission(action: IFluxionAgentAction): Promise<boolean>;
+}
+
+export class FluxionAgentService extends Disposable implements IFluxionAgentService {
+	
+	declare readonly _serviceBrand: undefined;
+	
+	private readonly _onDidExecuteAction = this._register(new Emitter<IFluxionAgentAction>());
+	readonly onDidExecuteAction: Event<IFluxionAgentAction> = this._onDidExecuteAction.event;
+	
+	private readonly tools: Map<string, IFluxionAgentTool> = new Map();
+	private readonly permissionCache: Map<string, boolean> = new Map();
+
+	constructor(
+		@IFileService private readonly fileService: IFileService,
+		@ITextModelService private readonly textModelService: ITextModelService,
+		@IEditorService private readonly editorService: IEditorService,
+		@IWorkspaceContextService private readonly workspaceService: IWorkspaceContextService,
+		@ILogService private readonly logService: ILogService
+	) {
+		super();
+		this.registerTools();
+	}
+
+	private registerTools(): void {
+		// Read File Tool
+		this.tools.set('read_file', {
+			name: 'read_file',
+			description: 'Read the contents of a file',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'File path relative to workspace root' }
+				},
+				required: ['path']
+			},
+			execute: async (params) => this.readFile(params.path)
+		});
+
+		// Write File Tool
+		this.tools.set('write_file', {
+			name: 'write_file',
+			description: 'Write content to a file (creates or overwrites)',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'File path relative to workspace root' },
+					content: { type: 'string', description: 'Content to write' }
+				},
+				required: ['path', 'content']
+			},
+			execute: async (params) => this.writeFile(params.path, params.content)
+		});
+
+		// Edit File Tool
+		this.tools.set('edit_file', {
+			name: 'edit_file',
+			description: 'Edit specific lines in a file',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'File path relative to workspace root' },
+					startLine: { type: 'number', description: 'Start line number (1-indexed)' },
+					endLine: { type: 'number', description: 'End line number (1-indexed)' },
+					newContent: { type: 'string', description: 'New content to replace' }
+				},
+				required: ['path', 'startLine', 'endLine', 'newContent']
+			},
+			execute: async (params) => this.editFile(params.path, params.startLine, params.endLine, params.newContent)
+		});
+
+		// Create File Tool
+		this.tools.set('create_file', {
+			name: 'create_file',
+			description: 'Create a new file',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'File path relative to workspace root' },
+					content: { type: 'string', description: 'Initial content' }
+				},
+				required: ['path']
+			},
+			execute: async (params) => this.createFile(params.path, params.content || '')
+		});
+
+		// Delete File Tool
+		this.tools.set('delete_file', {
+			name: 'delete_file',
+			description: 'Delete a file',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'File path relative to workspace root' }
+				},
+				required: ['path']
+			},
+			execute: async (params) => this.deleteFile(params.path)
+		});
+
+		// List Files Tool
+		this.tools.set('list_files', {
+			name: 'list_files',
+			description: 'List files in a directory',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'Directory path relative to workspace root' },
+					recursive: { type: 'boolean', description: 'List recursively' }
+				},
+				required: ['path']
+			},
+			execute: async (params) => this.listFiles(params.path, params.recursive || false)
+		});
+
+		// Search Files Tool
+		this.tools.set('search_files', {
+			name: 'search_files',
+			description: 'Search for text in files',
+			parameters: {
+				type: 'object',
+				properties: {
+					query: { type: 'string', description: 'Search query' },
+					path: { type: 'string', description: 'Directory to search in' },
+					filePattern: { type: 'string', description: 'File pattern (e.g., *.ts)' }
+				},
+				required: ['query']
+			},
+			execute: async (params) => this.searchFiles(params.query, params.path, params.filePattern)
+		});
+	}
+
+	async getContext(): Promise<IFluxionAgentContext> {
+		const workspace = this.workspaceService.getWorkspace();
+		const workspaceRoot = workspace.folders.length > 0 ? workspace.folders[0].uri : null;
+		
+		const openEditors = this.editorService.editors;
+		const openFiles = openEditors.map(editor => editor.resource).filter((uri): uri is URI => !!uri);
+		
+		const activeEditor = this.editorService.activeEditor;
+		const activeFile = activeEditor?.resource || null;
+		
+		const activeTextEditor = this.editorService.activeTextEditorControl;
+		let selection: { uri: URI; range: Range } | null = null;
+		
+		if (activeFile && activeTextEditor && 'getSelection' in activeTextEditor) {
+			const sel = (activeTextEditor as any).getSelection();
+			if (sel) {
+				selection = { uri: activeFile, range: sel };
+			}
+		}
+
+		return {
+			workspaceRoot,
+			openFiles,
+			activeFile,
+			selection
+		};
+	}
+
+	async executeAction(action: IFluxionAgentAction): Promise<any> {
+		try {
+			// Request permission if needed
+			const hasPermission = await this.requestPermission(action);
+			if (!hasPermission) {
+				throw new Error('Permission denied');
+			}
+
+			const tool = this.tools.get(action.type);
+			if (!tool) {
+				throw new Error(`Unknown action type: ${action.type}`);
+			}
+
+			const result = await tool.execute(action.params);
+			action.result = result;
+			
+			this._onDidExecuteAction.fire(action);
+			this.logService.info(`Fluxion Agent: Executed ${action.type}`, action.params);
+			
+			return result;
+		} catch (error) {
+			action.error = error instanceof Error ? error.message : String(error);
+			this.logService.error(`Fluxion Agent: Error executing ${action.type}`, error);
+			throw error;
+		}
+	}
+
+	getAvailableTools(): IFluxionAgentTool[] {
+		return Array.from(this.tools.values());
+	}
+
+	async requestPermission(action: IFluxionAgentAction): Promise<boolean> {
+		// For now, auto-approve read operations, require confirmation for writes
+		const cacheKey = `${action.type}:${JSON.stringify(action.params)}`;
+		
+		if (this.permissionCache.has(cacheKey)) {
+			return this.permissionCache.get(cacheKey)!;
+		}
+
+		// Auto-approve read operations
+		if (action.type === 'read_file' || action.type === 'list_files' || action.type === 'search_files') {
+			this.permissionCache.set(cacheKey, true);
+			return true;
+		}
+
+		// For write operations, we'll implement a permission dialog later
+		// For now, auto-approve in development
+		this.permissionCache.set(cacheKey, true);
+		return true;
+	}
+
+	// Tool Implementations
+
+	private async readFile(path: string): Promise<string> {
+		const uri = this.resolveUri(path);
+		const content = await this.fileService.readFile(uri);
+		return content.value.toString();
+	}
+
+	private async writeFile(path: string, content: string): Promise<void> {
+		const uri = this.resolveUri(path);
+		const encoder = new TextEncoder();
+		await this.fileService.writeFile(uri, encoder.encode(content), { create: true, overwrite: true });
+	}
+
+	private async editFile(path: string, startLine: number, endLine: number, newContent: string): Promise<void> {
+		const uri = this.resolveUri(path);
+		
+		// Get the text model
+		const modelRef = await this.textModelService.createModelReference(uri);
+		try {
+			const model = modelRef.object.textEditorModel;
+			if (!model) {
+				throw new Error('Could not get text model');
+			}
+
+			// Calculate the range to replace
+			const range = new Range(startLine, 1, endLine, model.getLineMaxColumn(endLine));
+			
+			// Apply the edit
+			model.pushEditOperations(
+				[],
+				[{ range, text: newContent }],
+				() => null
+			);
+
+			// Save the model
+			await modelRef.object.save();
+		} finally {
+			modelRef.dispose();
+		}
+	}
+
+	private async createFile(path: string, content: string): Promise<void> {
+		const uri = this.resolveUri(path);
+		
+		// Check if file already exists
+		const exists = await this.fileService.exists(uri);
+		if (exists) {
+			throw new Error(`File already exists: ${path}`);
+		}
+
+		const encoder = new TextEncoder();
+		await this.fileService.writeFile(uri, VSBuffer.wrap(encoder.encode(content)), { create: true, overwrite: false });
+	}
+
+	private async deleteFile(path: string): Promise<void> {
+		const uri = this.resolveUri(path);
+		await this.fileService.del(uri);
+	}
+
+	private async listFiles(path: string, recursive: boolean): Promise<string[]> {
+		const uri = this.resolveUri(path);
+		const stat = await this.fileService.resolve(uri);
+		
+		if (!stat.isDirectory) {
+			throw new Error(`Not a directory: ${path}`);
+		}
+
+		const files: string[] = [];
+		
+		const collectFiles = async (dirStat: typeof stat, basePath: string) => {
+			if (!dirStat.children) return;
+			
+			for (const child of dirStat.children) {
+				const childPath = basePath ? `${basePath}/${child.name}` : child.name;
+				
+				if (child.isDirectory) {
+					if (recursive) {
+						const childStat = await this.fileService.resolve(child.resource);
+						await collectFiles(childStat, childPath);
+					}
+				} else {
+					files.push(childPath);
+				}
+			}
+		};
+
+		await collectFiles(stat, '');
+		return files;
+	}
+
+	private async searchFiles(query: string, path?: string, filePattern?: string): Promise<Array<{ file: string; line: number; content: string }>> {
+		// This is a simplified implementation
+		// In production, you'd want to use VSCode's search service
+		const searchPath = path || '';
+		
+		const results: Array<{ file: string; line: number; content: string }> = [];
+		const files = await this.listFiles(searchPath, true);
+		
+		for (const file of files) {
+			if (filePattern && !this.matchPattern(file, filePattern)) {
+				continue;
+			}
+
+			try {
+				const content = await this.readFile(file);
+				const lines = content.split('\n');
+				
+				lines.forEach((line, index) => {
+					if (line.toLowerCase().includes(query.toLowerCase())) {
+						results.push({
+							file,
+							line: index + 1,
+							content: line.trim()
+						});
+					}
+				});
+			} catch (error) {
+				// Skip files that can't be read
+				this.logService.warn(`Could not search file: ${file}`, error);
+			}
+		}
+
+		return results;
+	}
+
+	private resolveUri(path: string): URI {
+		const workspace = this.workspaceService.getWorkspace();
+		if (workspace.folders.length === 0) {
+			throw new Error('No workspace folder open');
+		}
+
+		const workspaceRoot = workspace.folders[0].uri;
+		return URI.joinPath(workspaceRoot, path);
+	}
+
+	private matchPattern(filename: string, pattern: string): boolean {
+		const regex = new RegExp(pattern.replace(/\*/g, '.*').replace(/\?/g, '.'));
+		return regex.test(filename);
+	}
+}

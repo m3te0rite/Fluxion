@@ -1,0 +1,316 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { $, addDisposableListener, EventType } from '../../../../base/browser/dom.js';
+import { Button } from '../../../../base/browser/ui/button/button.js';
+import { InputBox } from '../../../../base/browser/ui/inputbox/inputBox.js';
+import { SelectBox } from '../../../../base/browser/ui/selectBox/selectBox.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+import { IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
+import { FluxionConfigurationManager } from './fluxionConfiguration.js';
+import * as nls from '../../../../nls.js';
+
+export class FluxionSetupWizard extends Disposable {
+	
+	private container: HTMLElement;
+	private apiKeyInput: InputBox;
+	private modelSelect: SelectBox;
+	private setupButton: Button;
+	private skipButton: Button;
+
+	constructor(
+		parent: HTMLElement,
+		private readonly configurationManager: FluxionConfigurationManager,
+		@IThemeService private readonly themeService: IThemeService,
+		@IContextViewService private readonly contextViewService: IContextViewService
+	) {
+		super();
+		
+		this.container = $('.fluxion-setup-wizard');
+		this.render(parent);
+	}
+
+	private render(parent: HTMLElement): void {
+		parent.appendChild(this.container);
+		
+		// Header
+		const header = $('.setup-header');
+		header.innerHTML = `
+			<div class="fluxion-logo-large">
+				<svg width="48" height="48" viewBox="0 0 24 24" fill="none">
+					<path d="M12 2L2 7L12 12L22 7L12 2Z" fill="#4a9eff"/>
+					<path d="M2 17L12 22L22 17" stroke="#4a9eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+					<path d="M2 12L12 17L22 12" stroke="#4a9eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+				</svg>
+			</div>
+			<h1>Welcome to Fluxion AI</h1>
+			<p>Set up your AI assistant to get started with intelligent code completion and chat.</p>
+		`;
+		this.container.appendChild(header);
+
+		// Setup form
+		const form = $('.setup-form');
+		
+		// API Key section
+		const apiKeySection = $('.form-section');
+		const apiKeyLabel = $('.form-label');
+		apiKeyLabel.textContent = 'OpenRouter API Key';
+		
+		const apiKeyDescription = $('.form-description');
+		apiKeyDescription.innerHTML = `
+			Get your API key from <a href="https://openrouter.ai/keys" target="_blank">OpenRouter</a>. 
+			This enables Fluxion to access AI models for code assistance.
+		`;
+		
+		this.apiKeyInput = this._register(new InputBox(
+			$('.input-container'),
+			this.contextViewService,
+			{
+				placeholder: 'sk-or-v1-...',
+				type: 'password',
+				ariaLabel: 'OpenRouter API Key'
+			}
+		));
+		
+		apiKeySection.appendChild(apiKeyLabel);
+		apiKeySection.appendChild(apiKeyDescription);
+		apiKeySection.appendChild(this.apiKeyInput.element);
+		form.appendChild(apiKeySection);
+
+		// Model selection
+		const modelSection = $('.form-section');
+		const modelLabel = $('.form-label');
+		modelLabel.textContent = 'AI Model';
+		
+		const modelDescription = $('.form-description');
+		modelDescription.textContent = 'Choose the AI model that best fits your needs.';
+		
+		const models = this.configurationManager.getAvailableModels();
+		const modelOptions = models.map(model => ({
+			text: `${model.name} - ${model.description}`,
+			value: model.id
+		}));
+		
+		this.modelSelect = this._register(new SelectBox(
+			modelOptions,
+			0,
+			this.contextViewService,
+			undefined,
+			{
+				ariaLabel: 'Select AI Model'
+			}
+		));
+		
+		modelSection.appendChild(modelLabel);
+		modelSection.appendChild(modelDescription);
+		modelSection.appendChild(this.modelSelect.element);
+		form.appendChild(modelSection);
+
+		// Buttons
+		const buttonContainer = $('.button-container');
+		
+		this.setupButton = this._register(new Button(buttonContainer, {
+			title: 'Complete Setup'
+		}));
+		this.setupButton.label = 'Complete Setup';
+		this.setupButton.enabled = false;
+		
+		this.skipButton = this._register(new Button(buttonContainer, {
+			title: 'Skip Setup',
+			secondary: true
+		}));
+		this.skipButton.label = 'Skip for Now';
+		
+		form.appendChild(buttonContainer);
+		this.container.appendChild(form);
+
+		// Event listeners
+		this._register(this.apiKeyInput.onDidChange(() => {
+			this.validateForm();
+		}));
+
+		this._register(this.setupButton.onDidClick(() => {
+			this.completeSetup();
+		}));
+
+		this._register(this.skipButton.onDidClick(() => {
+			this.skipSetup();
+		}));
+
+		// Apply styling
+		this.applyStyles();
+	}
+
+	private validateForm(): void {
+		const apiKey = this.apiKeyInput.value.trim();
+		const isValid = apiKey.length > 0 && apiKey.startsWith('sk-or-');
+		this.setupButton.enabled = isValid;
+	}
+
+	private completeSetup(): void {
+		const apiKey = this.apiKeyInput.value.trim();
+		const selectedModel = this.modelSelect.selected;
+		
+		if (apiKey && selectedModel) {
+			this.configurationManager.updateApiKey(apiKey);
+			this.configurationManager.updateModel(selectedModel);
+			
+			// Show success message and hide wizard
+			this.showSuccessMessage();
+		}
+	}
+
+	private skipSetup(): void {
+		// Hide the wizard but don't save any configuration
+		this.container.style.display = 'none';
+	}
+
+	private showSuccessMessage(): void {
+		this.container.innerHTML = `
+			<div class="setup-success">
+				<div class="success-icon">
+					<svg width="64" height="64" viewBox="0 0 24 24" fill="none">
+						<circle cx="12" cy="12" r="10" fill="#48bb78"/>
+						<path d="m9 12 2 2 4-4" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				</div>
+				<h2>Setup Complete!</h2>
+				<p>Fluxion AI is now ready to assist you with coding tasks.</p>
+				<p>Start chatting or ask for code suggestions to get started.</p>
+			</div>
+		`;
+		
+		// Auto-hide after 3 seconds
+		setTimeout(() => {
+			this.container.style.display = 'none';
+		}, 3000);
+	}
+
+	private applyStyles(): void {
+		const style = document.createElement('style');
+		style.textContent = `
+			.fluxion-setup-wizard {
+				background: #0f1419;
+				color: #ffffff;
+				padding: 32px;
+				border-radius: 12px;
+				max-width: 500px;
+				margin: 0 auto;
+				box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+			}
+			
+			.setup-header {
+				text-align: center;
+				margin-bottom: 32px;
+			}
+			
+			.fluxion-logo-large {
+				margin-bottom: 16px;
+			}
+			
+			.setup-header h1 {
+				font-size: 24px;
+				font-weight: 700;
+				margin: 0 0 8px 0;
+				background: linear-gradient(135deg, #4a9eff 0%, #48bb78 100%);
+				-webkit-background-clip: text;
+				-webkit-text-fill-color: transparent;
+				background-clip: text;
+			}
+			
+			.setup-header p {
+				color: #b8c5d6;
+				margin: 0;
+				line-height: 1.5;
+			}
+			
+			.setup-form {
+				display: flex;
+				flex-direction: column;
+				gap: 24px;
+			}
+			
+			.form-section {
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+			}
+			
+			.form-label {
+				font-weight: 600;
+				color: #ffffff;
+				font-size: 14px;
+			}
+			
+			.form-description {
+				color: #b8c5d6;
+				font-size: 13px;
+				line-height: 1.4;
+			}
+			
+			.form-description a {
+				color: #4a9eff;
+				text-decoration: none;
+			}
+			
+			.form-description a:hover {
+				text-decoration: underline;
+			}
+			
+			.input-container {
+				margin-top: 4px;
+			}
+			
+			.button-container {
+				display: flex;
+				gap: 12px;
+				margin-top: 16px;
+			}
+			
+			.button-container .monaco-button {
+				flex: 1;
+				padding: 12px 24px;
+				border-radius: 8px;
+				font-weight: 500;
+			}
+			
+			.setup-success {
+				text-align: center;
+				padding: 32px 16px;
+			}
+			
+			.success-icon {
+				margin-bottom: 16px;
+			}
+			
+			.setup-success h2 {
+				font-size: 20px;
+				font-weight: 700;
+				color: #48bb78;
+				margin: 0 0 12px 0;
+			}
+			
+			.setup-success p {
+				color: #b8c5d6;
+				margin: 0 0 8px 0;
+				line-height: 1.5;
+			}
+		`;
+		
+		if (!document.head.querySelector('#fluxion-setup-styles')) {
+			style.id = 'fluxion-setup-styles';
+			document.head.appendChild(style);
+		}
+	}
+
+	show(): void {
+		this.container.style.display = 'block';
+	}
+
+	hide(): void {
+		this.container.style.display = 'none';
+	}
+}

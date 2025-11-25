@@ -1,0 +1,73 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
+import Severity from '../../../../base/common/severity.js';
+import { IFluxionAgentAction } from './fluxionAgentService.js';
+import * as nls from '../../../../nls.js';
+
+export class FluxionPermissionDialog extends Disposable {
+	
+	constructor(
+		@IDialogService private readonly dialogService: IDialogService
+	) {
+		super();
+	}
+
+	async requestPermission(action: IFluxionAgentAction): Promise<boolean> {
+		const actionDescriptions: Record<string, string> = {
+			'read_file': nls.localize('fluxion.permission.readFile', 'Read file: {0}', action.params.path),
+			'write_file': nls.localize('fluxion.permission.writeFile', 'Write to file: {0}', action.params.path),
+			'edit_file': nls.localize('fluxion.permission.editFile', 'Edit file: {0} (lines {1}-{2})', action.params.path, action.params.startLine, action.params.endLine),
+			'create_file': nls.localize('fluxion.permission.createFile', 'Create file: {0}', action.params.path),
+			'delete_file': nls.localize('fluxion.permission.deleteFile', 'Delete file: {0}', action.params.path),
+			'list_files': nls.localize('fluxion.permission.listFiles', 'List files in: {0}', action.params.path),
+			'search_files': nls.localize('fluxion.permission.searchFiles', 'Search for: {0}', action.params.query),
+			'execute_command': nls.localize('fluxion.permission.executeCommand', 'Execute command: {0}', action.params.command)
+		};
+
+		const description = actionDescriptions[action.type] || action.type;
+		
+		const result = await this.dialogService.confirm({
+			type: Severity.Info,
+			message: nls.localize('fluxion.permission.title', 'Fluxion AI wants to perform an action'),
+			detail: nls.localize('fluxion.permission.detail', '{0}\n\nDo you want to allow this?', description),
+			primaryButton: nls.localize('fluxion.permission.allow', 'Allow'),
+			secondaryButton: nls.localize('fluxion.permission.deny', 'Deny'),
+			checkbox: {
+				label: nls.localize('fluxion.permission.remember', 'Remember my choice for this session')
+			}
+		});
+
+		return result.confirmed;
+	}
+
+	async requestBatchPermission(actions: IFluxionAgentAction[]): Promise<boolean> {
+		const actionList = actions.map(action => {
+			const actionDescriptions: Record<string, string> = {
+				'read_file': `• Read: ${action.params.path}`,
+				'write_file': `• Write: ${action.params.path}`,
+				'edit_file': `• Edit: ${action.params.path} (lines ${action.params.startLine}-${action.params.endLine})`,
+				'create_file': `• Create: ${action.params.path}`,
+				'delete_file': `• Delete: ${action.params.path}`,
+				'list_files': `• List: ${action.params.path}`,
+				'search_files': `• Search: ${action.params.query}`,
+				'execute_command': `• Execute: ${action.params.command}`
+			};
+			return actionDescriptions[action.type] || `• ${action.type}`;
+		}).join('\n');
+
+		const result = await this.dialogService.confirm({
+			type: Severity.Info,
+			message: nls.localize('fluxion.permission.batchTitle', 'Fluxion AI wants to perform multiple actions'),
+			detail: nls.localize('fluxion.permission.batchDetail', 'The following actions will be performed:\n\n{0}\n\nDo you want to allow all of these?', actionList),
+			primaryButton: nls.localize('fluxion.permission.allowAll', 'Allow All'),
+			secondaryButton: nls.localize('fluxion.permission.denyAll', 'Deny All')
+		});
+
+		return result.confirmed;
+	}
+}

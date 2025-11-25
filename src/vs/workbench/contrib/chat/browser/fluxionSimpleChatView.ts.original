@@ -1,0 +1,519 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { IViewPaneOptions, ViewPane } from '../../../browser/parts/views/viewPane.js';
+import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { IViewDescriptorService } from '../../../common/views.js';
+import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { IOpenerService } from '../../../../platform/opener/common/opener.js';
+import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import * as dom from '../../../../base/browser/dom.js';
+import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+import { FluxionOpenRouterService, IFluxionMessage } from './fluxionOpenRouterService.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
+
+export const FLUXION_SIMPLE_CHAT_VIEW_ID = 'workbench.panel.chat.view.fluxion';
+
+interface IChatSession {
+	id: string;
+	title: string;
+	messages: IFluxionMessage[];
+	timestamp: number;
+}
+
+export class FluxionSimpleChatView extends ViewPane {
+	
+	private chatContainer!: HTMLElement;
+	private sidebarContainer!: HTMLElement;
+	private mainContainer!: HTMLElement;
+	private messagesContainer!: HTMLElement;
+	private inputContainer!: HTMLElement;
+	private inputBox!: HTMLTextAreaElement;
+	private sendButton!: HTMLButtonElement;
+	private conversationHistory: IFluxionMessage[] = [];
+	private openRouterService: FluxionOpenRouterService;
+	private currentSessionId: string | null = null;
+	private sessions: IChatSession[] = [];
+	private sidebarVisible: boolean = false;
+
+	constructor(
+		options: IViewPaneOptions,
+		@IKeybindingService keybindingService: IKeybindingService,
+		@IContextMenuService contextMenuService: IContextMenuService,
+		@IConfigurationService configurationService: IConfigurationService,
+		@IContextKeyService contextKeyService: IContextKeyService,
+		@IViewDescriptorService viewDescriptorService: IViewDescriptorService,
+		@IInstantiationService instantiationService: IInstantiationService,
+		@IOpenerService openerService: IOpenerService,
+		@IThemeService themeService: IThemeService,
+		@IHoverService hoverService: IHoverService,
+		@ILogService private readonly logService: ILogService,
+		@ICommandService private readonly commandService: ICommandService,
+		@IStorageService private readonly storageService: IStorageService,
+		@IClipboardService private readonly clipboardService: IClipboardService
+	) {
+		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
+		
+		this.openRouterService = new FluxionOpenRouterService(configurationService, logService);
+		this.loadSessions();
+		this.logService.info('Fluxion Simple Chat View initialized');
+	}
+
+	protected override renderBody(container: HTMLElement): void {
+		super.renderBody(container);
+
+		this.chatContainer = dom.append(container, dom.$('.fluxion-chat-container'));
+		
+		// Sidebar
+		this.sidebarContainer = dom.append(this.chatContainer, dom.$('.fluxion-sidebar'));
+		this.sidebarContainer.style.display = 'none'; // Hidden by default
+		
+		// Main container
+		this.mainContainer = dom.append(this.chatContainer, dom.$('.fluxion-main'));
+		
+		// Toolbar
+		const toolbar = dom.append(this.mainContainer, dom.$('.fluxion-toolbar'));
+		
+		const historyButton = dom.append(toolbar, dom.$('button.fluxion-toolbar-button.codicon.codicon-history')) as HTMLButtonElement;
+		historyButton.title = 'Chat History';
+		this._register(dom.addDisposableListener(historyButton, 'click', () => this.toggleSidebar()));
+		
+		const newChatButton = dom.append(toolbar, dom.$('button.fluxion-toolbar-button.codicon.codicon-add')) as HTMLButtonElement;
+		newChatButton.title = 'New Chat';
+		this._register(dom.addDisposableListener(newChatButton, 'click', () => this.newChat()));
+		
+		const saveButton = dom.append(toolbar, dom.$('button.fluxion-toolbar-button.codicon.codicon-save')) as HTMLButtonElement;
+		saveButton.title = 'Save Chat';
+		this._register(dom.addDisposableListener(saveButton, 'click', () => this.saveCurrentSession()));
+		
+		const clearButton = dom.append(toolbar, dom.$('button.fluxion-toolbar-button.codicon.codicon-clear-all')) as HTMLButtonElement;
+		clearButton.title = 'Clear Chat';
+		this._register(dom.addDisposableListener(clearButton, 'click', () => this.clearChat()));
+		
+		// Messages area
+		this.messagesContainer = dom.append(this.mainContainer, dom.$('.fluxion-messages'));
+		
+		// Input area
+		this.inputContainer = dom.append(this.mainContainer, dom.$('.fluxion-input-container'));
+		
+		this.inputBox = dom.append(this.inputContainer, dom.$('textarea.fluxion-input')) as HTMLTextAreaElement;
+		this.inputBox.placeholder = 'Ask Fluxion AI anything... (Ctrl+Enter to send)';
+		this.inputBox.rows = 3;
+		
+		this.sendButton = dom.append(this.inputContainer, dom.$('button.fluxion-send-button')) as HTMLButtonElement;
+		dom.append(this.sendButton, dom.$('span.codicon.codicon-send'));
+		const sendText = dom.append(this.sendButton, dom.$('span'));
+		sendText.textContent = ' Send';
+		sendText.style.marginLeft = '4px';
+		
+		// Event listeners
+		this._register(dom.addDisposableListener(this.sendButton, 'click', () => this.sendMessage()));
+		this._register(dom.addDisposableListener(this.inputBox, 'keydown', (e: KeyboardEvent) => {
+			if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+				e.preventDefault();
+				this.sendMessage();
+			}
+		}));
+
+		// Check if API key is configured
+		const apiKey = this.configurationService.getValue<string>('fluxion.chat.apiKey');
+		if (!apiKey) {
+			this.showSetupMessage();
+		} else {
+			this.addWelcomeMessage();
+		}
+	}
+
+	private addWelcomeMessage(): void {
+		const welcomeMsg = dom.append(this.messagesContainer, dom.$('.fluxion-message.assistant'));
+		const contentDiv = dom.append(welcomeMsg, dom.$('.message-content'));
+		
+		const iconDiv = dom.append(contentDiv, dom.$('.message-icon'));
+		dom.append(iconDiv, dom.$('span.codicon.codicon-sparkle'));
+		
+		const textSpan = dom.append(contentDiv, dom.$('span.message-text'));
+		textSpan.textContent = 'Hello! I\'m Fluxion AI. I can help you with coding, debugging, refactoring, and answering technical questions. What would you like to work on?';
+	}
+
+	private showSetupMessage(): void {
+		const setupMsg = dom.append(this.messagesContainer, dom.$('.fluxion-message.system.setup'));
+		const content = dom.append(setupMsg, dom.$('.message-content'));
+		
+		const header = dom.append(content, dom.$('.setup-header'));
+		dom.append(header, dom.$('span.codicon.codicon-key'));
+		const title = dom.append(header, dom.$('span'));
+		title.textContent = 'Configuration Required';
+		
+		const intro = dom.append(content, dom.$('p.setup-intro'));
+		intro.textContent = 'Connect your OpenRouter API key and choose your preferred AI model to get started.';
+		
+		// Configuration steps
+		const steps = dom.append(content, dom.$('.setup-steps'));
+		
+		const step1 = dom.append(steps, dom.$('.setup-step'));
+		const step1Icon = dom.append(step1, dom.$('.step-icon'));
+		step1Icon.textContent = '1';
+		const step1Text = dom.append(step1, dom.$('.step-text'));
+		step1Text.textContent = 'Get your API key from OpenRouter';
+		
+		const step2 = dom.append(steps, dom.$('.setup-step'));
+		const step2Icon = dom.append(step2, dom.$('.step-icon'));
+		step2Icon.textContent = '2';
+		const step2Text = dom.append(step2, dom.$('.step-text'));
+		step2Text.textContent = 'Configure API key and select model in settings';
+		
+		const step3 = dom.append(steps, dom.$('.setup-step'));
+		const step3Icon = dom.append(step3, dom.$('.step-icon'));
+		step3Icon.textContent = '3';
+		const step3Text = dom.append(step3, dom.$('.step-text'));
+		step3Text.textContent = 'Reload window to start chatting';
+		
+		// Action buttons
+		const actions = dom.append(content, dom.$('.setup-actions'));
+		
+		const settingsBtn = dom.append(actions, dom.$('button.setup-button.primary')) as HTMLButtonElement;
+		dom.append(settingsBtn, dom.$('span.codicon.codicon-settings-gear'));
+		const settingsText = dom.append(settingsBtn, dom.$('span'));
+		settingsText.textContent = 'Open Settings';
+		this._register(dom.addDisposableListener(settingsBtn, 'click', () => {
+			this.commandService.executeCommand('workbench.action.openSettings', 'fluxion.chat');
+		}));
+		
+		const linkBtn = dom.append(actions, dom.$('button.setup-button.secondary')) as HTMLButtonElement;
+		dom.append(linkBtn, dom.$('span.codicon.codicon-link-external'));
+		const linkText = dom.append(linkBtn, dom.$('span'));
+		linkText.textContent = 'Get API Key';
+		this._register(dom.addDisposableListener(linkBtn, 'click', () => {
+			this.openerService.open('https://openrouter.ai/keys');
+		}));
+	}
+
+	private clearChat(): void {
+		this.conversationHistory = [];
+		dom.clearNode(this.messagesContainer);
+		this.addWelcomeMessage();
+		this.logService.info('Fluxion Chat: Conversation cleared');
+	}
+
+	private async sendMessage(): Promise<void> {
+		const message = this.inputBox.value.trim();
+		if (!message) {
+			return;
+		}
+
+		// Check API key
+		const apiKey = this.configurationService.getValue<string>('fluxion.chat.apiKey');
+		if (!apiKey) {
+			this.addMessage('system', 'Please configure your OpenRouter API key in settings first.');
+			return;
+		}
+
+		// Disable input while processing
+		this.inputBox.disabled = true;
+		this.sendButton.disabled = true;
+
+		// Clear input
+		this.inputBox.value = '';
+		
+		// Add user message to UI and history
+		this.addMessage('user', message);
+		this.conversationHistory.push({ role: 'user', content: message });
+		
+		// Show thinking indicator
+		const thinkingMsg = this.addThinkingMessage();
+		
+		try {
+			// Call OpenRouter API
+			const response = await this.openRouterService.sendMessage(this.conversationHistory);
+			
+			// Remove thinking indicator
+			thinkingMsg.remove();
+			
+			// Add assistant response to UI and history
+			this.addMessage('assistant', response.content);
+			this.conversationHistory.push({ role: 'assistant', content: response.content });
+			
+			// Auto-save session after successful exchange
+			this.saveCurrentSession();
+			
+			this.logService.info('Fluxion Chat: Message sent successfully', { 
+				model: response.model,
+				tokens: response.usage?.total_tokens 
+			});
+		} catch (error) {
+			thinkingMsg.remove();
+			const errorMessage = error instanceof Error ? error.message : String(error);
+			this.addErrorMessage(errorMessage);
+			this.logService.error('Fluxion Chat error:', error);
+		} finally {
+			// Re-enable input
+			this.inputBox.disabled = false;
+			this.sendButton.disabled = false;
+			this.inputBox.focus();
+		}
+	}
+
+	private addMessage(role: 'user' | 'assistant' | 'system', content: string): HTMLElement {
+		const messageDiv = dom.append(this.messagesContainer, dom.$(`.fluxion-message.${role}`));
+		const contentDiv = dom.append(messageDiv, dom.$('.message-content'));
+		
+		// Add icon for each message type
+		const iconDiv = dom.append(contentDiv, dom.$('.message-icon'));
+		if (role === 'user') {
+			dom.append(iconDiv, dom.$('span.codicon.codicon-account'));
+		} else if (role === 'assistant') {
+			dom.append(iconDiv, dom.$('span.codicon.codicon-sparkle'));
+		} else {
+			dom.append(iconDiv, dom.$('span.codicon.codicon-info'));
+		}
+		
+		const textSpan = dom.append(contentDiv, dom.$('span.message-text'));
+		textSpan.textContent = content;
+		
+		// Add copy button for assistant messages
+		if (role === 'assistant') {
+			const actions = dom.append(messageDiv, dom.$('.message-actions'));
+			const copyBtn = dom.append(actions, dom.$('button.message-action-button.codicon.codicon-copy')) as HTMLButtonElement;
+			copyBtn.title = 'Copy response';
+			this._register(dom.addDisposableListener(copyBtn, 'click', () => {
+				this.copyToClipboard(content);
+				copyBtn.classList.remove('codicon-copy');
+				copyBtn.classList.add('codicon-check');
+				setTimeout(() => {
+					copyBtn.classList.remove('codicon-check');
+					copyBtn.classList.add('codicon-copy');
+				}, 2000);
+			}));
+		}
+		
+		// Scroll to bottom
+		this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
+		
+		return messageDiv;
+	}
+
+	private addThinkingMessage(): HTMLElement {
+		const messageDiv = dom.append(this.messagesContainer, dom.$('.fluxion-message.assistant.thinking'));
+		const contentDiv = dom.append(messageDiv, dom.$('.message-content'));
+		
+		const iconDiv = dom.append(contentDiv, dom.$('.message-icon'));
+		dom.append(iconDiv, dom.$('span.codicon.codicon-loading.codicon-modifier-spin'));
+		
+		const text = dom.append(contentDiv, dom.$('span.message-text'));
+		text.textContent = 'Thinking...';
+		
+		this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
+		return messageDiv;
+	}
+
+	private addErrorMessage(errorText: string): void {
+		const messageDiv = dom.append(this.messagesContainer, dom.$('.fluxion-message.system.error'));
+		const contentDiv = dom.append(messageDiv, dom.$('.message-content'));
+		
+		const header = dom.append(contentDiv, dom.$('.setup-header'));
+		dom.append(header, dom.$('span.codicon.codicon-error'));
+		const title = dom.append(header, dom.$('span'));
+		title.textContent = 'Error';
+		
+		const description = dom.append(contentDiv, dom.$('p.welcome-description'));
+		description.textContent = errorText;
+		
+		this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
+	}
+
+	override focus(): void {
+		super.focus();
+		this.inputBox?.focus();
+	}
+}
+
+
+	// Session management methods
+	private loadSessions(): void {
+		const stored = this.storageService.get('fluxion.chat.sessions', StorageScope.WORKSPACE, '[]');
+		try {
+			this.sessions = JSON.parse(stored);
+		} catch {
+			this.sessions = [];
+		}
+	}
+
+	private saveSessions(): void {
+		this.storageService.store('fluxion.chat.sessions', JSON.stringify(this.sessions), StorageScope.WORKSPACE, StorageTarget.USER);
+	}
+
+	private saveCurrentSession(): void {
+		if (this.conversationHistory.length === 0) {
+			return;
+		}
+
+		const title = this.generateSessionTitle();
+		
+		if (this.currentSessionId) {
+			// Update existing session
+			const session = this.sessions.find(s => s.id === this.currentSessionId);
+			if (session) {
+				session.messages = [...this.conversationHistory];
+				session.title = title;
+				session.timestamp = Date.now();
+			}
+		} else {
+			// Create new session
+			this.currentSessionId = `session-${Date.now()}`;
+			this.sessions.unshift({
+				id: this.currentSessionId,
+				title,
+				messages: [...this.conversationHistory],
+				timestamp: Date.now()
+			});
+		}
+
+		this.saveSessions();
+		this.renderSidebar();
+	}
+
+	private generateSessionTitle(): string {
+		const firstUserMessage = this.conversationHistory.find(m => m.role === 'user');
+		if (firstUserMessage) {
+			const title = firstUserMessage.content.substring(0, 50);
+			return title.length < firstUserMessage.content.length ? title + '...' : title;
+		}
+		return 'New Chat';
+	}
+
+	private loadSession(sessionId: string): void {
+		const session = this.sessions.find(s => s.id === sessionId);
+		if (!session) {
+			return;
+		}
+
+		this.currentSessionId = sessionId;
+		this.conversationHistory = [...session.messages];
+		dom.clearNode(this.messagesContainer);
+
+		// Render all messages
+		session.messages.forEach(msg => {
+			this.addMessage(msg.role as 'user' | 'assistant' | 'system', msg.content);
+		});
+
+		this.renderSidebar();
+	}
+
+	private deleteSession(sessionId: string): void {
+		this.sessions = this.sessions.filter(s => s.id !== sessionId);
+		this.saveSessions();
+		
+		if (this.currentSessionId === sessionId) {
+			this.newChat();
+		}
+		
+		this.renderSidebar();
+	}
+
+	private newChat(): void {
+		this.currentSessionId = null;
+		this.conversationHistory = [];
+		dom.clearNode(this.messagesContainer);
+		
+		const apiKey = this.configurationService.getValue<string>('fluxion.chat.apiKey');
+		if (apiKey) {
+			this.addWelcomeMessage();
+		} else {
+			this.showSetupMessage();
+		}
+		
+		this.renderSidebar();
+	}
+
+	private toggleSidebar(): void {
+		this.sidebarVisible = !this.sidebarVisible;
+		if (this.sidebarVisible) {
+			this.sidebarContainer.style.display = 'flex';
+			this.mainContainer.style.marginLeft = '250px';
+		} else {
+			this.sidebarContainer.style.display = 'none';
+			this.mainContainer.style.marginLeft = '0';
+		}
+	}
+
+	private renderSidebar(): void {
+		if (!this.sidebarContainer) {
+			return;
+		}
+
+		dom.clearNode(this.sidebarContainer);
+
+		// Sidebar header
+		const header = dom.append(this.sidebarContainer, dom.$('.sidebar-header'));
+		const title = dom.append(header, dom.$('span.sidebar-title'));
+		title.textContent = 'Chat History';
+
+		const newChatBtn = dom.append(header, dom.$('button.sidebar-new-chat.codicon.codicon-add')) as HTMLButtonElement;
+		newChatBtn.title = 'New Chat';
+		this._register(dom.addDisposableListener(newChatBtn, 'click', () => this.newChat()));
+
+		// Sessions list
+		const sessionsList = dom.append(this.sidebarContainer, dom.$('.sessions-list'));
+
+		if (this.sessions.length === 0) {
+			const empty = dom.append(sessionsList, dom.$('.sessions-empty'));
+			empty.textContent = 'No saved chats';
+			return;
+		}
+
+		this.sessions.forEach(session => {
+			const sessionItem = dom.append(sessionsList, dom.$('.session-item'));
+			if (session.id === this.currentSessionId) {
+				sessionItem.classList.add('active');
+			}
+
+			const sessionContent = dom.append(sessionItem, dom.$('.session-content'));
+			this._register(dom.addDisposableListener(sessionContent, 'click', () => this.loadSession(session.id)));
+
+			const sessionTitle = dom.append(sessionContent, dom.$('.session-title'));
+			sessionTitle.textContent = session.title;
+
+			const sessionTime = dom.append(sessionContent, dom.$('.session-time'));
+			sessionTime.textContent = this.formatTimestamp(session.timestamp);
+
+			const deleteBtn = dom.append(sessionItem, dom.$('button.session-delete.codicon.codicon-trash')) as HTMLButtonElement;
+			deleteBtn.title = 'Delete chat';
+			this._register(dom.addDisposableListener(deleteBtn, 'click', (e) => {
+				e.stopPropagation();
+				this.deleteSession(session.id);
+			}));
+		});
+	}
+
+	private formatTimestamp(timestamp: number): string {
+		const now = Date.now();
+		const diff = now - timestamp;
+		const minutes = Math.floor(diff / 60000);
+		const hours = Math.floor(diff / 3600000);
+		const days = Math.floor(diff / 86400000);
+
+		if (minutes < 1) {
+			return 'Just now';
+		} else if (minutes < 60) {
+			return `${minutes}m ago`;
+		} else if (hours < 24) {
+			return `${hours}h ago`;
+		} else if (days < 7) {
+			return `${days}d ago`;
+		} else {
+			return new Date(timestamp).toLocaleDateString();
+		}
+	}
+
+	private copyToClipboard(text: string): void {
+		this.clipboardService.writeText(text);
+		this.logService.info('Fluxion: Copied to clipboard');
+	}

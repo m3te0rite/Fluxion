@@ -1,0 +1,192 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Event, Emitter } from '../../../../base/common/event.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { IStorageService } from '../../../../platform/storage/common/storage.js';
+import { IFluxionAgentService } from './fluxionAgentService.js';
+import { IFluxionAgentOrchestrator } from './fluxionAgentOrchestrator.js';
+import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+
+export interface IFluxionChatMessage {
+	role: 'user' | 'assistant' | 'system';
+	content: string;
+	timestamp: number;
+}
+
+export interface IFluxionChatSession {
+	id: string;
+	messages: IFluxionChatMessage[];
+	createdAt: number;
+	updatedAt: number;
+}
+
+export const IFluxionChatService = createDecorator<IFluxionChatService>('fluxionChatService');
+
+export interface IFluxionChatService {
+	readonly _serviceBrand: undefined;
+	
+	readonly onDidReceiveResponse: Event<{ sessionId: string; content: string }>;
+	readonly onDidUpdateProgress: Event<{ sessionId: string; progress: string }>;
+	
+	createSession(): string;
+	getSession(sessionId: string): IFluxionChatSession | null;
+	sendMessage(sessionId: string, message: string): Promise<string>;
+	clearSession(sessionId: string): void;
+	getAllSessions(): IFluxionChatSession[];
+}
+
+export class FluxionChatService extends Disposable implements IFluxionChatService {
+	
+	declare readonly _serviceBrand: undefined;
+	
+	private readonly _onDidReceiveResponse = this._register(new Emitter<{ sessionId: string; content: string }>());
+	readonly onDidReceiveResponse: Event<{ sessionId: string; content: string }> = this._onDidReceiveResponse.event;
+	
+	private readonly _onDidUpdateProgress = this._register(new Emitter<{ sessionId: string; progress: string }>());
+	readonly onDidUpdateProgress: Event<{ sessionId: string; progress: string }> = this._onDidUpdateProgress.event;
+	
+	private readonly sessions: Map<string, IFluxionChatSession> = new Map();
+	private readonly STORAGE_KEY = 'fluxion.chat.sessions';
+
+	constructor(
+		@IStorageService private readonly storageService: IStorageService,
+		@ILogService private readonly logService: ILogService,
+		@IFluxionAgentService private readonly agentService: IFluxionAgentService,
+		@IFluxionAgentOrchestrator private readonly orchestrator: IFluxionAgentOrchestrator,
+		@IConfigurationService private readonly configurationService: IConfigurationService
+	) {
+		super();
+		this.loadSessions();
+		this.registerListeners();
+	}
+
+	private loadSessions(): void {
+		const stored = this.storageService.get(this.STORAGE_KEY, 0 /* StorageScope.PROFILE */);
+		if (stored) {
+			try {
+				const sessions = JSON.parse(stored);
+				for (const session of sessions) {
+					this.sessions.set(session.id, session);
+				}
+			} catch (error) {
+				this.logService.error('Failed to load chat sessions', error);
+			}
+		}
+	}
+
+	private saveSessions(): void {
+		const sessions = Array.from(this.sessions.values());
+		this.storageService.store(this.STORAGE_KEY, JSON.stringify(sessions), 0 /* StorageScope.PROFILE */, 0 /* StorageTarget.USER */);
+	}
+
+	private registerListeners(): void {
+		this._register(this.orchestrator.onDidUpdateWorkflow(workflow => {
+			// Update progress based on workflow steps
+			const lastStep = workflow.steps[workflow.steps.length - 1];
+			if (lastStep) {
+				// We'll need to track which session this workflow belongs to
+				// For now, we'll emit a generic progress update
+				this._onDidUpdateProgress.fire({
+					sessionId: workflow.id,
+					progress: lastStep.content
+				});
+			}
+		}));
+	}
+
+	createSession(): string {
+		const sessionId = `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+		const session: IFluxionChatSession = {
+			id: sessionId,
+			messages: [],
+			createdAt: Date.now(),
+			updatedAt: Date.now()
+		};
+		
+		this.sessions.set(sessionId, session);
+		this.saveSessions();
+		
+		return sessionId;
+	}
+
+	getSession(sessionId: string): IFluxionChatSession | null {
+		return this.sessions.get(sessionId) || null;
+	}
+
+	async sendMessage(sessionId: string, message: string): Promise<string> {
+		const session = this.sessions.get(sessionId);
+		if (!session) {
+			throw new Error(`Session not found: ${sessionId}`);
+		}
+
+		// Add user message to session
+		session.messages.push({
+			role: 'user',
+			content: message,
+			timestamp: Date.now()
+		});
+		session.updatedAt = Date.now();
+
+		try {
+			// Get current context
+			const context = await this.agentService.getContext();
+			
+			// Execute agentic workflow
+			this._onDidUpdateProgress.fire({
+				sessionId,
+				progress: 'Analyzing your request...'
+			});
+
+			const response = await this.orchestrator.executeWorkflow(message, context);
+
+			// Add assistant response to session
+			session.messages.push({
+				role: 'assistant',
+				content: response,
+				timestamp: Date.now()
+			});
+			session.updatedAt = Date.now();
+
+			this.saveSessions();
+			
+			this._onDidReceiveResponse.fire({
+				sessionId,
+				content: response
+			});
+
+			return response;
+
+		} catch (error) {
+			this.logService.error('Fluxion chat: Failed to send message', error);
+			
+			const errorMessage = `I encountered an error: ${error instanceof Error ? error.message : String(error)}`;
+			
+			session.messages.push({
+				role: 'assistant',
+				content: errorMessage,
+				timestamp: Date.now()
+			});
+			
+			this.saveSessions();
+			throw error;
+		}
+	}
+
+	clearSession(sessionId: string): void {
+		const session = this.sessions.get(sessionId);
+		if (session) {
+			session.messages = [];
+			session.updatedAt = Date.now();
+			this.saveSessions();
+		}
+	}
+
+	getAllSessions(): IFluxionChatSession[] {
+		return Array.from(this.sessions.values());
+	}
+}

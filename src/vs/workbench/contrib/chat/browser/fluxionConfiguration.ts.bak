@@ -1,0 +1,139 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Event, Emitter } from '../../../../base/common/event.js';
+
+export interface IFluxionChatConfiguration {
+	apiKey: string;
+	model: string;
+	baseUrl: string;
+	temperature: number;
+	maxTokens: number;
+	enabled: boolean;
+	showInSidebar: boolean;
+	autoFocus: boolean;
+	contextLines: number;
+}
+
+export class FluxionConfigurationManager extends Disposable {
+	
+	private readonly _onDidChangeConfiguration = this._register(new Emitter<IFluxionChatConfiguration>());
+	readonly onDidChangeConfiguration: Event<IFluxionChatConfiguration> = this._onDidChangeConfiguration.event;
+
+	private _configuration: IFluxionChatConfiguration;
+
+	constructor(
+		@IConfigurationService private readonly configurationService: IConfigurationService,
+		@IStorageService private readonly storageService: IStorageService
+	) {
+		super();
+		
+		this._configuration = this.loadConfiguration();
+		this.registerConfigurationListener();
+	}
+
+	get configuration(): IFluxionChatConfiguration {
+		return { ...this._configuration };
+	}
+
+	private loadConfiguration(): IFluxionChatConfiguration {
+		const config = this.configurationService.getValue<any>('fluxion.chat') || {};
+		
+		// Load from storage if not in configuration (for sensitive data like API keys)
+		const storedApiKey = this.storageService.get('fluxion.chat.apiKey', StorageScope.APPLICATION);
+		
+		return {
+			apiKey: config.apiKey || storedApiKey || '',
+			model: config.model || 'anthropic/claude-3.5-sonnet',
+			baseUrl: config.baseUrl || 'https://openrouter.ai/api/v1',
+			temperature: config.temperature ?? 0.7,
+			maxTokens: config.maxTokens || 4096,
+			enabled: config.enabled ?? true,
+			showInSidebar: config.showInSidebar ?? true,
+			autoFocus: config.autoFocus ?? true,
+			contextLines: config.contextLines || 50
+		};
+	}
+
+	private registerConfigurationListener(): void {
+		this._register(this.configurationService.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('fluxion.chat')) {
+				const oldConfig = this._configuration;
+				this._configuration = this.loadConfiguration();
+				
+				// Fire event if configuration actually changed
+				if (JSON.stringify(oldConfig) !== JSON.stringify(this._configuration)) {
+					this._onDidChangeConfiguration.fire(this._configuration);
+				}
+			}
+		}));
+	}
+
+	updateApiKey(apiKey: string): void {
+		// Store API key securely in storage rather than configuration
+		this.storageService.store('fluxion.chat.apiKey', apiKey, StorageScope.APPLICATION, StorageTarget.MACHINE);
+		this._configuration.apiKey = apiKey;
+		this._onDidChangeConfiguration.fire(this._configuration);
+	}
+
+	updateModel(model: string): void {
+		this.configurationService.updateValue('fluxion.chat.model', model);
+	}
+
+	updateTemperature(temperature: number): void {
+		this.configurationService.updateValue('fluxion.chat.temperature', temperature);
+	}
+
+	updateMaxTokens(maxTokens: number): void {
+		this.configurationService.updateValue('fluxion.chat.maxTokens', maxTokens);
+	}
+
+	isConfigured(): boolean {
+		return !!this._configuration.apiKey && this._configuration.enabled;
+	}
+
+	getAvailableModels(): Array<{ id: string; name: string; description: string }> {
+		return [
+			{
+				id: 'anthropic/claude-3.5-sonnet',
+				name: 'Claude 3.5 Sonnet',
+				description: 'Best for complex reasoning and code analysis'
+			},
+			{
+				id: 'anthropic/claude-3-haiku',
+				name: 'Claude 3 Haiku',
+				description: 'Fast and efficient for simple tasks'
+			},
+			{
+				id: 'openai/gpt-4o',
+				name: 'GPT-4o',
+				description: 'Latest OpenAI model with multimodal capabilities'
+			},
+			{
+				id: 'openai/gpt-4o-mini',
+				name: 'GPT-4o Mini',
+				description: 'Faster, cost-effective version of GPT-4o'
+			},
+			{
+				id: 'google/gemini-pro-1.5',
+				name: 'Gemini Pro 1.5',
+				description: 'Google\'s advanced model with long context'
+			},
+			{
+				id: 'meta-llama/llama-3.1-70b-instruct',
+				name: 'Llama 3.1 70B',
+				description: 'Meta\'s open-source model'
+			},
+			{
+				id: 'mistralai/mistral-7b-instruct',
+				name: 'Mistral 7B',
+				description: 'Efficient open-source model'
+			}
+		];
+	}
+}

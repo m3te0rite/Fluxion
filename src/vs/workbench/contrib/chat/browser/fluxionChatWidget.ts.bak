@@ -1,0 +1,214 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { $, addDisposableListener, EventType } from '../../../../base/browser/dom.js';
+import { IListVirtualDelegate } from '../../../../base/browser/ui/list/list.js';
+import { ITreeRenderer, ITreeNode } from '../../../../base/browser/ui/tree/tree.js';
+import { Codicon } from '../../../../base/common/codicons.js';
+import { Emitter, Event } from '../../../../base/common/event.js';
+import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+import { ChatWidget, IChatWidgetViewOptions } from './chatWidget.js';
+import { IChatRequestModel, IChatResponseModel } from '../common/chatModel.js';
+import { IChatService } from '../common/chatService.js';
+
+export class FluxionChatWidget extends ChatWidget {
+	
+	private readonly fluxionContainer: HTMLElement;
+	private readonly fluxionHeader: HTMLElement;
+	private readonly fluxionLogo: HTMLElement;
+
+	constructor(
+		location: any,
+		options: IChatWidgetViewOptions,
+		@IContextKeyService contextKeyService: IContextKeyService,
+		@IInstantiationService instantiationService: IInstantiationService,
+		@IChatService chatService: IChatService,
+		@IConfigurationService private configurationService: IConfigurationService,
+		@ILogService logService: ILogService,
+		@IThemeService themeService: IThemeService,
+		@IKeybindingService keybindingService: IKeybindingService,
+	) {
+		super(location, options, contextKeyService, instantiationService, chatService, configurationService, logService, themeService, keybindingService);
+		
+		// Create Fluxion-specific UI elements
+		this.fluxionContainer = $('.fluxion-chat-container');
+		this.fluxionHeader = $('.fluxion-chat-header');
+		this.fluxionLogo = $('.fluxion-logo');
+		
+		this.setupFluxionUI();
+		this.applyFluxionStyling();
+	}
+
+	private setupFluxionUI(): void {
+		// Add Fluxion branding to header
+		this.fluxionLogo.innerHTML = `
+			<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+				<path d="M12 2L2 7L12 12L22 7L12 2Z" fill="#4a9eff"/>
+				<path d="M2 17L12 22L22 17" stroke="#4a9eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+				<path d="M2 12L12 17L22 12" stroke="#4a9eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+			</svg>
+		`;
+		
+		const titleElement = $('.fluxion-title');
+		titleElement.textContent = 'Fluxion AI';
+		
+		this.fluxionHeader.appendChild(this.fluxionLogo);
+		this.fluxionHeader.appendChild(titleElement);
+		
+		// Insert header at the top of the chat widget
+		if (this.container) {
+			this.container.insertBefore(this.fluxionHeader, this.container.firstChild);
+		}
+	}
+
+	private applyFluxionStyling(): void {
+		// Apply Fluxion theme colors and styling
+		const style = document.createElement('style');
+		style.textContent = `
+			.fluxion-chat-container {
+				background: #0f1419;
+				color: #ffffff;
+				font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+			}
+			
+			.fluxion-chat-header {
+				display: flex;
+				align-items: center;
+				padding: 12px 16px;
+				background: #1a1f2e;
+				border-bottom: 1px solid #2d3748;
+				gap: 8px;
+			}
+			
+			.fluxion-logo {
+				display: flex;
+				align-items: center;
+			}
+			
+			.fluxion-title {
+				font-size: 14px;
+				font-weight: 600;
+				color: #ffffff;
+			}
+			
+			.monaco-list-row .chat-request-wrapper {
+				background: transparent;
+				border-left: 3px solid #4a9eff;
+				padding-left: 12px;
+				margin: 8px 0;
+			}
+			
+			.monaco-list-row .chat-response-wrapper {
+				background: #1a1f2e40;
+				border-radius: 8px;
+				padding: 12px;
+				margin: 8px 0;
+				border-left: 3px solid #48bb78;
+			}
+			
+			.chat-input-container {
+				background: #252a3a;
+				border: 1px solid #2d3748;
+				border-radius: 8px;
+				margin: 12px;
+			}
+			
+			.chat-input-container:focus-within {
+				border-color: #4a9eff;
+				box-shadow: 0 0 0 2px rgba(74, 158, 255, 0.2);
+			}
+			
+			.monaco-editor .cursor {
+				color: #4a9eff !important;
+			}
+			
+			.chat-response-codicon {
+				color: #48bb78;
+			}
+			
+			.chat-request-codicon {
+				color: #4a9eff;
+			}
+			
+			.chat-response-markdown-renderer {
+				color: #ffffff;
+			}
+			
+			.chat-response-markdown-renderer code {
+				background: #252a3a;
+				color: #4a9eff;
+				padding: 2px 4px;
+				border-radius: 4px;
+			}
+			
+			.chat-response-markdown-renderer pre {
+				background: #0f1419;
+				border: 1px solid #2d3748;
+				border-radius: 8px;
+				padding: 12px;
+				overflow-x: auto;
+			}
+			
+			.chat-response-markdown-renderer pre code {
+				background: transparent;
+				padding: 0;
+			}
+			
+			.chat-welcome-message {
+				text-align: center;
+				padding: 32px 16px;
+				color: #b8c5d6;
+			}
+			
+			.chat-welcome-message h2 {
+				color: #ffffff;
+				margin-bottom: 8px;
+			}
+			
+			.chat-welcome-message .fluxion-gradient-text {
+				background: linear-gradient(135deg, #4a9eff 0%, #48bb78 100%);
+				-webkit-background-clip: text;
+				-webkit-text-fill-color: transparent;
+				background-clip: text;
+				font-weight: 700;
+			}
+		`;
+		
+		document.head.appendChild(style);
+	}
+
+	override render(container: HTMLElement): void {
+		super.render(container);
+		
+		// Add Fluxion-specific classes
+		container.classList.add('fluxion-chat-container');
+		
+		// Customize welcome message
+		this.updateWelcomeMessage();
+	}
+
+	private updateWelcomeMessage(): void {
+		// Override the default welcome message with Fluxion branding
+		const welcomeContainer = this.container?.querySelector('.chat-welcome-message');
+		if (welcomeContainer) {
+			welcomeContainer.innerHTML = `
+				<h2>Welcome to <span class="fluxion-gradient-text">Fluxion AI</span></h2>
+				<p>Your intelligent coding companion, integrated directly into the IDE.</p>
+				<p>Ask questions, get code suggestions, or request help with debugging.</p>
+			`;
+		}
+	}
+
+	override focus(): void {
+		super.focus();
+		// Add any Fluxion-specific focus behavior
+	}
+}

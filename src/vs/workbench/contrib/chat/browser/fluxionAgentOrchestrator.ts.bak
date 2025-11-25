@@ -1,0 +1,313 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Event, Emitter } from '../../../../base/common/event.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { IFluxionAgentService, IFluxionAgentAction, IFluxionAgentContext } from './fluxionAgentService.js';
+import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+
+export interface IAgentMessage {
+	role: 'system' | 'user' | 'assistant' | 'tool';
+	content: string;
+	tool_calls?: IToolCall[];
+	tool_call_id?: string;
+	name?: string;
+}
+
+export interface IToolCall {
+	id: string;
+	type: 'function';
+	function: {
+		name: string;
+		arguments: string;
+	};
+}
+
+export interface IAgentWorkflowStep {
+	type: 'thinking' | 'tool_use' | 'response';
+	content: string;
+	toolCalls?: IToolCall[];
+	toolResults?: any[];
+}
+
+export interface IAgentWorkflow {
+	id: string;
+	steps: IAgentWorkflowStep[];
+	status: 'running' | 'completed' | 'error';
+	error?: string;
+}
+
+export const IFluxionAgentOrchestrator = createDecorator<IFluxionAgentOrchestrator>('fluxionAgentOrchestrator');
+
+export interface IFluxionAgentOrchestrator {
+	readonly _serviceBrand: undefined;
+	
+	readonly onDidUpdateWorkflow: Event<IAgentWorkflow>;
+	
+	executeWorkflow(userMessage: string, context: IFluxionAgentContext): Promise<string>;
+	getCurrentWorkflow(): IAgentWorkflow | null;
+}
+
+export class FluxionAgentOrchestrator extends Disposable implements IFluxionAgentOrchestrator {
+	
+	declare readonly _serviceBrand: undefined;
+	
+	private readonly _onDidUpdateWorkflow = this._register(new Emitter<IAgentWorkflow>());
+	readonly onDidUpdateWorkflow: Event<IAgentWorkflow> = this._onDidUpdateWorkflow.event;
+	
+	private currentWorkflow: IAgentWorkflow | null = null;
+	private conversationHistory: IAgentMessage[] = [];
+
+	constructor(
+		@IFluxionAgentService private readonly agentService: IFluxionAgentService,
+		@ILogService private readonly logService: ILogService,
+		@IConfigurationService private readonly configurationService: IConfigurationService
+	) {
+		super();
+	}
+
+	async executeWorkflow(userMessage: string, context: IFluxionAgentContext): Promise<string> {
+		const workflowId = Date.now().toString();
+		this.currentWorkflow = {
+			id: workflowId,
+			steps: [],
+			status: 'running'
+		};
+
+		try {
+			// Build system prompt with context
+			const systemPrompt = this.buildSystemPrompt(context);
+			
+			// Add user message to history
+			this.conversationHistory.push({
+				role: 'user',
+				content: userMessage
+			});
+
+			// Execute agentic loop
+			let finalResponse = '';
+			let iterations = 0;
+			const maxIterations = 10; // Prevent infinite loops
+
+			while (iterations < maxIterations) {
+				iterations++;
+
+				// Call AI model
+				const response = await this.callAIModel(systemPrompt);
+				
+				// Check if AI wants to use tools
+				if (response.tool_calls && response.tool_calls.length > 0) {
+					// Execute tool calls
+					const toolResults = await this.executeToolCalls(response.tool_calls);
+					
+					// Add tool results to conversation
+					this.conversationHistory.push({
+						role: 'assistant',
+						content: response.content || '',
+						tool_calls: response.tool_calls
+					});
+
+					for (let i = 0; i < toolResults.length; i++) {
+						this.conversationHistory.push({
+							role: 'tool',
+							tool_call_id: response.tool_calls[i].id,
+							name: response.tool_calls[i].function.name,
+							content: JSON.stringify(toolResults[i])
+						});
+					}
+
+					// Add workflow step
+					this.currentWorkflow.steps.push({
+						type: 'tool_use',
+						content: response.content || 'Using tools...',
+						toolCalls: response.tool_calls,
+						toolResults
+					});
+
+					this._onDidUpdateWorkflow.fire(this.currentWorkflow);
+				} else {
+					// No more tool calls, this is the final response
+					finalResponse = response.content || '';
+					
+					this.conversationHistory.push({
+						role: 'assistant',
+						content: finalResponse
+					});
+
+					this.currentWorkflow.steps.push({
+						type: 'response',
+						content: finalResponse
+					});
+
+					break;
+				}
+			}
+
+			if (iterations >= maxIterations) {
+				throw new Error('Maximum iterations reached');
+			}
+
+			this.currentWorkflow.status = 'completed';
+			this._onDidUpdateWorkflow.fire(this.currentWorkflow);
+
+			return finalResponse;
+
+		} catch (error) {
+			this.currentWorkflow.status = 'error';
+			this.currentWorkflow.error = error instanceof Error ? error.message : String(error);
+			this._onDidUpdateWorkflow.fire(this.currentWorkflow);
+			
+			this.logService.error('Fluxion Agent Orchestrator: Workflow failed', error);
+			throw error;
+		}
+	}
+
+	getCurrentWorkflow(): IAgentWorkflow | null {
+		return this.currentWorkflow;
+	}
+
+	private buildSystemPrompt(context: IFluxionAgentContext): string {
+		const tools = this.agentService.getAvailableTools();
+		const toolDescriptions = tools.map(tool => 
+			`- ${tool.name}: ${tool.description}\n  Parameters: ${JSON.stringify(tool.parameters, null, 2)}`
+		).join('\n\n');
+
+		let contextInfo = '';
+		if (context.workspaceRoot) {
+			contextInfo += `Workspace: ${context.workspaceRoot.fsPath}\n`;
+		}
+		if (context.activeFile) {
+			contextInfo += `Active File: ${context.activeFile.fsPath}\n`;
+		}
+		if (context.openFiles.length > 0) {
+			contextInfo += `Open Files: ${context.openFiles.map(f => f.fsPath).join(', ')}\n`;
+		}
+		if (context.selection) {
+			contextInfo += `Selection: Lines ${context.selection.range.startLineNumber}-${context.selection.range.endLineNumber}\n`;
+		}
+
+		return `You are Fluxion AI, an intelligent coding assistant integrated directly into the Fluxion IDE.
+
+You have access to the following tools to help users with their coding tasks:
+
+${toolDescriptions}
+
+Current Context:
+${contextInfo}
+
+Guidelines:
+1. Always think step-by-step before taking actions
+2. Use tools to read files before making changes
+3. When editing files, be precise and only change what's necessary
+4. Explain your reasoning and what you're doing
+5. Ask for clarification if the user's request is ambiguous
+6. Be proactive in suggesting improvements
+7. Always verify your changes by reading the file after editing
+
+You can use multiple tools in sequence to accomplish complex tasks. Think of yourself as an autonomous agent that can:
+- Read and analyze code
+- Make targeted edits
+- Create new files
+- Search across the codebase
+- Understand project structure
+
+Be helpful, precise, and always prioritize code quality and best practices.`;
+	}
+
+	private async callAIModel(systemPrompt: string): Promise<{ content: string; tool_calls?: IToolCall[] }> {
+		const apiKey = this.configurationService.getValue<string>('fluxion.chat.apiKey');
+		const model = this.configurationService.getValue<string>('fluxion.chat.model') || 'anthropic/claude-3.5-sonnet';
+		const baseUrl = this.configurationService.getValue<string>('fluxion.chat.baseUrl') || 'https://openrouter.ai/api/v1';
+		const temperature = this.configurationService.getValue<number>('fluxion.chat.temperature') || 0.7;
+		const maxTokens = this.configurationService.getValue<number>('fluxion.chat.maxTokens') || 4096;
+		
+		if (!apiKey) {
+			throw new Error('OpenRouter API key not configured');
+		}
+
+		const messages: IAgentMessage[] = [
+			{ role: 'system', content: systemPrompt },
+			...this.conversationHistory
+		];
+
+		const tools = this.agentService.getAvailableTools().map(tool => ({
+			type: 'function',
+			function: {
+				name: tool.name,
+				description: tool.description,
+				parameters: tool.parameters
+			}
+		}));
+
+		try {
+			const response = await fetch(`${baseUrl}/chat/completions`, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					'Authorization': `Bearer ${apiKey}`,
+					'HTTP-Referer': 'https://fluxion.dev',
+					'X-Title': 'Fluxion IDE'
+				},
+				body: JSON.stringify({
+					model,
+					messages,
+					tools,
+					tool_choice: 'auto',
+					temperature,
+					max_tokens: maxTokens
+				})
+			});
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error(`HTTP ${response.status}: ${errorText}`);
+			}
+
+			const data = await response.json();
+			const choice = data.choices[0];
+			
+			return {
+				content: choice.message.content || '',
+				tool_calls: choice.message.tool_calls
+			};
+
+		} catch (error) {
+			this.logService.error('Fluxion Agent: AI model call failed', error);
+			throw error;
+		}
+	}
+
+	private async executeToolCalls(toolCalls: IToolCall[]): Promise<any[]> {
+		const results: any[] = [];
+
+		for (const toolCall of toolCalls) {
+			try {
+				const params = JSON.parse(toolCall.function.arguments);
+				
+				const action: IFluxionAgentAction = {
+					type: toolCall.function.name as any,
+					params
+				};
+
+				const result = await this.agentService.executeAction(action);
+				results.push(result);
+
+			} catch (error) {
+				const errorMessage = error instanceof Error ? error.message : String(error);
+				results.push({ error: errorMessage });
+				this.logService.error(`Tool call failed: ${toolCall.function.name}`, error);
+			}
+		}
+
+		return results;
+	}
+
+	clearHistory(): void {
+		this.conversationHistory = [];
+		this.currentWorkflow = null;
+	}
+}

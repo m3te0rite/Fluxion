@@ -1,0 +1,292 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { $, getWindow } from '../../../../base/browser/dom.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { DisposableStore } from '../../../../base/common/lifecycle.js';
+import { MarshalledId } from '../../../../base/common/marshallingIds.js';
+import { Schemas } from '../../../../base/common/network.js';
+import { URI } from '../../../../base/common/uri.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
+import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { ServiceCollection } from '../../../../platform/instantiation/common/serviceCollection.js';
+import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+import { ILayoutService } from '../../../../platform/layout/browser/layoutService.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { IOpenerService } from '../../../../platform/opener/common/opener.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { editorBackground } from '../../../../platform/theme/common/colorRegistry.js';
+import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+import { IViewPaneOptions, ViewPane } from '../../../browser/parts/views/viewPane.js';
+import { Memento } from '../../../common/memento.js';
+import { SIDE_BAR_FOREGROUND } from '../../../common/theme.js';
+import { IViewDescriptorService, ViewContainerLocation } from '../../../common/views.js';
+import { IChatViewTitleActionContext } from '../common/chatActions.js';
+import { IChatAgentService } from '../common/chatAgents.js';
+import { ChatContextKeys } from '../common/chatContextKeys.js';
+import { IChatModel } from '../common/chatModel.js';
+import { CHAT_PROVIDER_ID } from '../common/chatParticipantContribTypes.js';
+import { IChatService } from '../common/chatService.js';
+import { IChatSessionsExtensionPoint, IChatSessionsService } from '../common/chatSessionsService.js';
+import { ChatSessionUri } from '../common/chatUri.js';
+import { ChatAgentLocation, ChatModeKind } from '../common/constants.js';
+import { ChatViewPane } from './chatViewPane.js';
+import { FluxionChatWidget } from './fluxionChatWidget.js';
+import { IChatViewState } from './chatWidget.js';
+import { ChatViewWelcomeController, IViewWelcomeDelegate } from './viewsWelcome/chatViewWelcomeController.js';
+
+interface IFluxionViewPaneState extends IChatViewState {
+	sessionId?: string;
+	hasMigratedCurrentSession?: boolean;
+	fluxionApiKey?: string;
+	fluxionModel?: string;
+}
+
+export const FLUXION_CHAT_SIDEBAR_PANEL_ID = 'workbench.panel.fluxionChat';
+
+export class FluxionChatViewPane extends ChatViewPane implements IViewWelcomeDelegate {
+	private _fluxionWidget!: FluxionChatWidget;
+	get widget(): FluxionChatWidget { return this._fluxionWidget; }
+
+	private readonly modelDisposables = this._register(new DisposableStore());
+	private memento: Memento<IFluxionViewPaneState>;
+	private readonly viewState: IFluxionViewPaneState;
+
+	private _restoringSession: Promise<void> | undefined;
+
+	constructor(
+		private readonly chatOptions: { location: ChatAgentLocation.Chat },
+		options: IViewPaneOptions,
+		@IKeybindingService keybindingService: IKeybindingService,
+		@IContextMenuService contextMenuService: IContextMenuService,
+		@IConfigurationService configurationService: IConfigurationService,
+		@IContextKeyService contextKeyService: IContextKeyService,
+		@IViewDescriptorService viewDescriptorService: IViewDescriptorService,
+		@IInstantiationService instantiationService: IInstantiationService,
+		@IOpenerService openerService: IOpenerService,
+		@IThemeService themeService: IThemeService,
+		@IHoverService hoverService: IHoverService,
+		@IStorageService private readonly storageService: IStorageService,
+		@IChatService private readonly chatService: IChatService,
+		@IChatAgentService private readonly chatAgentService: IChatAgentService,
+		@ILogService private readonly logService: ILogService,
+		@ILayoutService private readonly layoutService: ILayoutService,
+		@IChatSessionsService private readonly chatSessionsService: IChatSessionsService,
+	) {
+		super(chatOptions, options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService, storageService, chatService, chatAgentService, logService, layoutService, chatSessionsService);
+
+		// Fluxion-specific memento for storing API keys and preferences
+		this.memento = new Memento('fluxion-chat-view-' + CHAT_PROVIDER_ID, this.storageService);
+		this.viewState = this.memento.getMemento(StorageScope.WORKSPACE, StorageTarget.MACHINE);
+
+		this.setupFluxionConfiguration();
+	}
+
+	private setupFluxionConfiguration(): void {
+		// Load Fluxion-specific configuration
+		const config = this.configurationService.getValue<any>('fluxion.chat');
+		if (!config?.apiKey && this.viewState.fluxionApiKey) {
+			// Restore API key from storage if not in config
+			this.logService.info('FluxionChatViewPane: Restoring API key from storage');
+		}
+	}
+
+	protected override renderBody(parent: HTMLElement): void {
+		try {
+			parent.classList.add('interactive-session', 'fluxion-chat-view');
+			
+			// Add Fluxion branding header
+			const headerContainer = $('.fluxion-header-container');
+			const brandingHeader = $('.fluxion-branding-header');
+			
+			brandingHeader.innerHTML = `
+				<div class="fluxion-brand">
+					<svg class="fluxion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none">
+						<path d="M12 2L2 7L12 12L22 7L12 2Z" fill="#4a9eff"/>
+						<path d="M2 17L12 22L22 17" stroke="#4a9eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+						<path d="M2 12L12 17L22 12" stroke="#4a9eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+					<span class="fluxion-title">Fluxion AI</span>
+				</div>
+				<div class="fluxion-status">
+					<span class="status-indicator"></span>
+					<span class="status-text">Ready</span>
+				</div>
+			`;
+			
+			headerContainer.appendChild(brandingHeader);
+			parent.appendChild(headerContainer);
+
+			const container = $('.interactive-session-container', parent);
+			
+			// Create Fluxion chat widget instead of default
+			this._fluxionWidget = this._register(this.instantiationService.createInstance(
+				FluxionChatWidget,
+				this.chatOptions.location,
+				{
+					resource: true,
+					renderInputOnTop: this.viewState.inputOnTop,
+					renderStyle: 'default',
+					supportsFileReferences: true,
+					filter: this.options.filter,
+					rendererOptions: {
+						editableCodeBlock: true
+					},
+					menus: {
+						executeToolbar: 'fluxion-chat-execute-toolbar',
+						inputSideToolbar: 'fluxion-chat-input-side-toolbar',
+						telemetrySource: 'fluxionChatView'
+					}
+				},
+				this.contextKeyService,
+				this.instantiationService,
+				this.chatService,
+				this.configurationService,
+				this.logService,
+				this.themeService,
+				this.keybindingService
+			));
+
+			this._fluxionWidget.render(container);
+			this._fluxionWidget.setVisible(true);
+
+			this._register(this._fluxionWidget.onDidChangeViewModel(() => this.updateViewState()));
+			this._register(this.chatAgentService.onDidChangeAgents(() => this._fluxionWidget.setContext(this.chatAgentService.getDefaultAgent(this.chatOptions.location))));
+
+			// Apply Fluxion styling
+			this.applyFluxionStyling(parent);
+
+		} catch (error) {
+			this.logService.error('FluxionChatViewPane: Error rendering body', error);
+			throw error;
+		}
+	}
+
+	private applyFluxionStyling(container: HTMLElement): void {
+		const style = document.createElement('style');
+		style.textContent = `
+			.fluxion-chat-view {
+				background: #0f1419;
+				color: #ffffff;
+			}
+			
+			.fluxion-header-container {
+				background: #1a1f2e;
+				border-bottom: 1px solid #2d3748;
+			}
+			
+			.fluxion-branding-header {
+				display: flex;
+				justify-content: space-between;
+				align-items: center;
+				padding: 12px 16px;
+			}
+			
+			.fluxion-brand {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+			}
+			
+			.fluxion-icon {
+				flex-shrink: 0;
+			}
+			
+			.fluxion-title {
+				font-size: 14px;
+				font-weight: 600;
+				color: #ffffff;
+			}
+			
+			.fluxion-status {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				font-size: 12px;
+				color: #b8c5d6;
+			}
+			
+			.status-indicator {
+				width: 8px;
+				height: 8px;
+				border-radius: 50%;
+				background: #48bb78;
+				animation: pulse 2s infinite;
+			}
+			
+			@keyframes pulse {
+				0% { opacity: 1; }
+				50% { opacity: 0.5; }
+				100% { opacity: 1; }
+			}
+			
+			.interactive-session-container {
+				background: #0f1419;
+				height: calc(100% - 49px);
+			}
+			
+			.fluxion-chat-view .monaco-list {
+				background: transparent;
+			}
+			
+			.fluxion-chat-view .monaco-list-row {
+				background: transparent;
+			}
+			
+			.fluxion-chat-view .chat-welcome-view {
+				background: transparent;
+				color: #b8c5d6;
+				text-align: center;
+				padding: 32px 16px;
+			}
+			
+			.fluxion-chat-view .chat-welcome-view h1 {
+				color: #ffffff;
+				margin-bottom: 16px;
+			}
+			
+			.fluxion-chat-view .chat-welcome-view .fluxion-gradient {
+				background: linear-gradient(135deg, #4a9eff 0%, #48bb78 100%);
+				-webkit-background-clip: text;
+				-webkit-text-fill-color: transparent;
+				background-clip: text;
+			}
+		`;
+		
+		if (!document.head.querySelector('#fluxion-chat-styles')) {
+			style.id = 'fluxion-chat-styles';
+			document.head.appendChild(style);
+		}
+	}
+
+	private updateViewState(): void {
+		if (this._fluxionWidget) {
+			this.viewState.inputValue = this._fluxionWidget.inputEditor.getValue();
+			this.viewState.inputOnTop = this._fluxionWidget.inputOnTop;
+			this.memento.saveMemento();
+		}
+	}
+
+	override focus(): void {
+		super.focus();
+		this._fluxionWidget?.focus();
+	}
+
+	override clearInput(): void {
+		this._fluxionWidget?.clear();
+	}
+
+	override acceptInput(query?: string): void {
+		this._fluxionWidget?.acceptInput(query);
+	}
+
+	getActionViewItem(action: any): any {
+		// Customize action items for Fluxion branding
+		return super.getActionViewItem(action);
+	}
+}

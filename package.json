@@ -73,7 +73,6 @@
   "dependencies": {
     "@microsoft/1ds-core-js": "^3.2.13",
     "@microsoft/1ds-post-js": "^3.2.13",
-    "@parcel/watcher": "parcel-bundler/watcher#1ca032aa8339260a8a3bcf825c3a1a71e3e43542",
     "@types/semver": "^7.5.8",
     "@vscode/deviceid": "^0.1.1",
     "@vscode/iconv-lite-umd": "0.7.1",
@@ -151,7 +150,7 @@
     "@vscode/v8-heap-parser": "^0.1.0",
     "@vscode/vscode-perf": "^0.0.19",
     "@webgpu/types": "^0.1.44",
-    "ansi-colors": "^3.2.3",
+    "ansi-colors": "^3.2.4",
     "asar": "^3.0.3",
     "chromium-pickle-js": "^0.2.0",
     "cookie": "^0.7.2",
@@ -160,6 +159,7 @@
     "debounce": "^1.0.0",
     "deemon": "^1.13.6",
     "electron": "37.6.0",
+    "esbuild": "^0.25.12",
     "eslint": "^9.36.0",
     "eslint-formatter-compact": "^8.40.0",
     "eslint-plugin-header": "3.1.1",
@@ -177,9 +177,11 @@
     "gulp-gunzip": "^1.0.0",
     "gulp-gzip": "^1.4.2",
     "gulp-json-editor": "^2.5.0",
+    "gulp-merge-json": "^2.2.1",
     "gulp-plumber": "^1.2.0",
     "gulp-rename": "^1.2.0",
     "gulp-replace": "^0.5.4",
+    "gulp-sort": "^2.0.0",
     "gulp-sourcemaps": "^3.0.0",
     "gulp-svgmin": "^4.1.0",
     "gulp-untar": "^0.0.7",
@@ -190,6 +192,7 @@
     "istanbul-lib-report": "^3.0.0",
     "istanbul-lib-source-maps": "^4.0.1",
     "istanbul-reports": "^3.1.5",
+    "jsonc-parser": "^3.3.1",
     "lazy.js": "^0.4.2",
     "merge-options": "^1.0.1",
     "mime": "^1.4.1",
@@ -201,7 +204,7 @@
     "os-browserify": "^0.3.0",
     "p-all": "^1.0.0",
     "path-browserify": "^1.0.1",
-    "pump": "^1.0.1",
+    "pump": "^1.0.3",
     "rcedit": "^1.1.0",
     "rimraf": "^2.2.8",
     "sinon": "^12.0.1",
@@ -209,6 +212,7 @@
     "source-map": "0.6.1",
     "source-map-support": "^0.3.2",
     "style-loader": "^3.3.2",
+    "ternary-stream": "^3.0.0",
     "ts-loader": "^9.5.1",
     "ts-node": "^10.9.1",
     "tsec": "0.2.7",
@@ -216,6 +220,7 @@
     "typescript": "^6.0.0-dev.20250922",
     "typescript-eslint": "^8.45.0",
     "util": "^0.12.4",
+    "vinyl": "^3.0.1",
     "webpack": "^5.94.0",
     "webpack-cli": "^5.1.4",
     "webpack-stream": "^7.0.0",
@@ -237,6 +242,7 @@
     "url": "https://github.com/microsoft/vscode/issues"
   },
   "optionalDependencies": {
+    "@parcel/watcher": "^2.5.1",
     "windows-foreground-love": "0.5.0"
   }
 }

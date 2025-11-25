@@ -1,0 +1,162 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as nls from '../../../../nls.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { Registry } from '../../../../platform/registry/common/platform.js';
+import { Extensions as ConfigurationExtensions, IConfigurationRegistry, ConfigurationScope } from '../../../../platform/configuration/common/configurationRegistry.js';
+import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
+import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { IWorkbenchContribution, WorkbenchPhase, registerWorkbenchContribution2 } from '../../../common/contributions.js';
+import { ViewContainer, IViewContainersRegistry, Extensions as ViewContainerExtensions, ViewContainerLocation, IViewsRegistry, Extensions as ViewExtensions, IViewDescriptor } from '../../../common/views.js';
+import { ViewPaneContainer } from '../../../browser/parts/views/viewPaneContainer.js';
+import { localize2 } from '../../../../nls.js';
+import { FluxionChatService } from './fluxionChatService.js';
+import { FluxionSimpleChatView, FLUXION_SIMPLE_CHAT_VIEW_ID } from './fluxionSimpleChatView.js';
+import { Codicon } from '../../../../base/common/codicons.js';
+import { IStorageService } from '../../../../platform/storage/common/storage.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+
+// Register Fluxion Chat configuration
+const configurationRegistry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration);
+configurationRegistry.registerConfiguration({
+	id: 'fluxionChat',
+	title: nls.localize('fluxionChatConfigurationTitle', "Fluxion Chat"),
+	type: 'object',
+	properties: {
+		'fluxion.chat.apiKey': {
+			type: 'string',
+			description: nls.localize('fluxion.chat.apiKey', "OpenRouter API key for Fluxion Chat"),
+			default: '',
+			scope: ConfigurationScope.APPLICATION
+		},
+		'fluxion.chat.model': {
+			type: 'string',
+			description: nls.localize('fluxion.chat.model', "AI model to use for Fluxion Chat (e.g., anthropic/claude-3.5-sonnet, google/gemini-2.0-flash-exp:free)"),
+			default: 'anthropic/claude-3.5-sonnet'
+		},
+		'fluxion.chat.baseUrl': {
+			type: 'string',
+			description: nls.localize('fluxion.chat.baseUrl', "Base URL for OpenRouter API"),
+			default: 'https://openrouter.ai/api/v1'
+		},
+		'fluxion.chat.temperature': {
+			type: 'number',
+			description: nls.localize('fluxion.chat.temperature', "Temperature for AI responses (0.0 to 1.0)"),
+			default: 0.7,
+			minimum: 0.0,
+			maximum: 1.0
+		},
+		'fluxion.chat.maxTokens': {
+			type: 'number',
+			description: nls.localize('fluxion.chat.maxTokens', "Maximum tokens for AI responses"),
+			default: 4096,
+			minimum: 100,
+			maximum: 32768
+		},
+		'fluxion.chat.enabled': {
+			type: 'boolean',
+			description: nls.localize('fluxion.chat.enabled', "Enable Fluxion Chat integration"),
+			default: true
+		},
+		'fluxion.chat.showInSidebar': {
+			type: 'boolean',
+			description: nls.localize('fluxion.chat.showInSidebar', "Show Fluxion Chat in sidebar"),
+			default: true
+		},
+		'fluxion.chat.autoFocus': {
+			type: 'boolean',
+			description: nls.localize('fluxion.chat.autoFocus', "Auto-focus chat input when opening"),
+			default: true
+		},
+		'fluxion.chat.contextLines': {
+			type: 'number',
+			description: nls.localize('fluxion.chat.contextLines', "Number of lines to include as context from active editor"),
+			default: 50,
+			minimum: 0,
+			maximum: 1000
+		}
+	}
+});
+
+// Register Fluxion Chat view container - using the same pattern as built-in chat
+const FLUXION_CONTAINER_ID = 'workbench.panel.fluxionChat';
+const fluxionChatViewContainer: ViewContainer = Registry.as<IViewContainersRegistry>(ViewContainerExtensions.ViewContainersRegistry).registerViewContainer({
+	id: FLUXION_CONTAINER_ID,
+	title: localize2('fluxionChat.viewContainer.label', "Fluxion AI"),
+	icon: Codicon.sparkle,
+	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, [FLUXION_CONTAINER_ID, { mergeViewWithContainerWhenSingleView: true }]),
+	storageId: FLUXION_CONTAINER_ID,
+	hideIfEmpty: false,
+	order: 101,
+}, ViewContainerLocation.AuxiliaryBar, { doNotRegisterOpenCommand: true });
+
+// Register Fluxion Chat view
+const fluxionChatViewDescriptor: IViewDescriptor[] = [{
+	id: FLUXION_SIMPLE_CHAT_VIEW_ID,
+	containerIcon: fluxionChatViewContainer.icon,
+	containerTitle: fluxionChatViewContainer.title.value,
+	singleViewPaneContainerTitle: fluxionChatViewContainer.title.value,
+	name: localize2('fluxionChat.view.label', "Fluxion AI"),
+	canToggleVisibility: false,
+	canMoveView: true,
+	openCommandActionDescriptor: {
+		id: 'workbench.action.fluxionChat.open',
+		title: fluxionChatViewContainer.title,
+		mnemonicTitle: nls.localize({ key: 'miFluxionChat', comment: ['&& denotes a mnemonic'] }, "&&Fluxion Chat"),
+		keybindings: {
+			primary: 2048 | 1024 | 70 // Ctrl+Shift+F
+		},
+		order: 1
+	},
+	ctorDescriptor: new SyncDescriptor(FluxionSimpleChatView)
+}];
+Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews(fluxionChatViewDescriptor, fluxionChatViewContainer);
+
+// Register welcome content
+const viewsRegistry = Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry);
+viewsRegistry.registerViewWelcomeContent(FLUXION_SIMPLE_CHAT_VIEW_ID, {
+	content: nls.localize('fluxionWelcomeViewContent', "AI-powered chat with Fluxion.\n[Start Chatting](command:workbench.action.fluxionChat.open)"),
+	order: 1
+});
+
+// Import agent services
+import { IFluxionAgentService, FluxionAgentService } from './fluxionAgentService.js';
+import { IFluxionAgentOrchestrator, FluxionAgentOrchestrator } from './fluxionAgentOrchestrator.js';
+import { IFluxionChatService } from './fluxionChatService.js';
+import { IFileService } from '../../../../platform/files/common/files.js';
+import { ITextModelService } from '../../../../editor/common/services/resolverService.js';
+import { IEditorService } from '../../../services/editor/common/editorService.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+
+// Register Fluxion services BEFORE the contribution class
+registerSingleton(IFluxionAgentService, FluxionAgentService, InstantiationType.Delayed);
+registerSingleton(IFluxionAgentOrchestrator, FluxionAgentOrchestrator, InstantiationType.Delayed);
+registerSingleton(IFluxionChatService, FluxionChatService, InstantiationType.Delayed);
+
+class FluxionChatContribution extends Disposable implements IWorkbenchContribution {
+	static readonly ID = 'workbench.contrib.fluxionChat';
+
+	constructor(
+		@ILogService private readonly logService: ILogService
+	) {
+		super();
+		this.logService.info('Fluxion Chat: Contribution initialized');
+	}
+}
+
+// Register the contribution
+registerWorkbenchContribution2(FluxionChatContribution.ID, FluxionChatContribution, WorkbenchPhase.BlockStartup);
+
+// Export for use in other modules
+export { 
+	FluxionChatService, 
+	FluxionSimpleChatView, 
+	FLUXION_SIMPLE_CHAT_VIEW_ID,
+	IFluxionChatService,
+	IFluxionAgentService,
+	IFluxionAgentOrchestrator
+};
